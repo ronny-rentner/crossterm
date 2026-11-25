@@ -42,6 +42,15 @@ fn parse_osc(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         return Ok(None);
     };
 
+    #[cfg(feature = "preedit")]
+    if let Some(payload) = buffer[2..content_end].strip_prefix(b"2035;") {
+        if !buffer[content_end..].starts_with(b"\x1b\\") {
+            return Err(could_not_parse_event_error());
+        }
+        let text = std::str::from_utf8(payload).map_err(|_| could_not_parse_event_error())?;
+        return Ok(Some(InternalEvent::Event(Event::Preedit(text.to_owned()))));
+    }
+
     let text = String::from_utf8_lossy(&buffer[2..content_end]);
     let mut parts = text.splitn(2, ';');
 
@@ -1031,6 +1040,31 @@ mod tests {
     use crate::event::{KeyEventState, KeyModifiers, MouseButton, MouseEvent};
 
     use super::*;
+
+    #[cfg(feature = "preedit")]
+    #[test]
+    fn test_preedit_complete_and_fragmented() {
+        for text in ["", "hel", "hello", "Äpfel; 日本語\nsecond line"] {
+            let sequence = format!("\x1b]2035;{text}\x1b\\");
+            for end in 2..sequence.len() {
+                assert_eq!(
+                    parse_event(&sequence.as_bytes()[..end], true).unwrap(),
+                    None
+                );
+            }
+            assert_eq!(
+                parse_event(sequence.as_bytes(), false).unwrap(),
+                Some(InternalEvent::Event(Event::Preedit(text.to_owned())))
+            );
+        }
+    }
+
+    #[cfg(feature = "preedit")]
+    #[test]
+    fn test_preedit_requires_utf8_and_st() {
+        assert!(parse_event(b"\x1b]2035;\xff\x1b\\", false).is_err());
+        assert!(parse_event(b"\x1b]2035;hello\x07", false).is_err());
+    }
 
     #[cfg(feature = "base-layout-key")]
     /// Parses a sequence that is expected to yield exactly one key event.

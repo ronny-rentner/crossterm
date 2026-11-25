@@ -678,7 +678,10 @@ impl Command for PopKeyboardEnhancementFlags {
 /// Represents an event.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "derive-more", derive(IsVariant))]
-#[cfg_attr(not(feature = "bracketed-paste"), derive(Copy))]
+#[cfg_attr(
+    not(any(feature = "bracketed-paste", feature = "preedit")),
+    derive(Copy)
+)]
 #[derive(Debug, PartialOrd, Ord, PartialEq, Eq, Clone, Hash)]
 pub enum Event {
     /// The terminal gained focus
@@ -693,6 +696,10 @@ pub enum Event {
     /// enabled.
     #[cfg(feature = "bracketed-paste")]
     Paste(String),
+    /// The complete provisional input, forwarded by terminal mode 2035.
+    /// An empty string clears the preview; committed text arrives as normal input.
+    #[cfg(feature = "preedit")]
+    Preedit(String),
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),

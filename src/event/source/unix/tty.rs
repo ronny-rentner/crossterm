@@ -582,6 +582,28 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "preedit")]
+    #[test]
+    fn preedit_clear_precedes_committed_input() {
+        let mut parser = Parser::default();
+        for byte in b"\x1b]2035;draft\ntext\x1b\\\x1b]2035;\x1b\\a" {
+            parser.advance(&[*byte], true);
+        }
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Preedit("draft\ntext".into())))
+        );
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Preedit(String::new())))
+        );
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Key(KeyCode::Char('a').into())))
+        );
+        assert_eq!(parser.next(), None);
+    }
+
     #[test]
     fn zero_timeout_reads_available_input_and_buffered_cursor_replies() {
         let (mut source, mut writer) = source_with_input();
