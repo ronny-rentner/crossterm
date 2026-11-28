@@ -564,6 +564,33 @@ mod tests {
         assert_eq!(parser.next(), None);
     }
 
+    #[cfg(feature = "preedit")]
+    #[test]
+    fn split_preedit_and_commit_arrive_without_another_write() {
+        let (mut source, mut writer) = source_with_input();
+        let prefix = "\x1b]2035;";
+        // The first read ends halfway through the UTF-8 encoding of é.
+        let text = format!("{}é", "a".repeat(super::TTY_BUFFER_SIZE - prefix.len() - 1));
+        let input = format!("{prefix}{text}\x1b\\{prefix}\x1b\\{text}");
+        writer.write_all(input.as_bytes()).unwrap();
+
+        assert_eq!(
+            source.try_read(Some(Duration::from_millis(100))).unwrap(),
+            Some(InternalEvent::Event(Event::Preedit(text.clone())))
+        );
+        assert_eq!(
+            source.try_read(Some(Duration::ZERO)).unwrap(),
+            Some(InternalEvent::Event(Event::Preedit(String::new())))
+        );
+        for ch in text.chars() {
+            assert_eq!(
+                source.try_read(Some(Duration::ZERO)).unwrap(),
+                Some(InternalEvent::Event(Event::Key(KeyCode::Char(ch).into())))
+            );
+        }
+        assert_eq!(source.try_read(Some(Duration::ZERO)).unwrap(), None);
+    }
+
     #[cfg(feature = "event-stream")]
     #[test]
     fn handoff_preserves_both_readiness_orders() {
