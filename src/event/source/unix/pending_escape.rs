@@ -87,6 +87,24 @@ impl StartupColors {
 }
 
 impl Parser {
+    pub(super) fn parse_buffer(&mut self, more: bool) -> std::io::Result<Option<InternalEvent>> {
+        #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+        if self.buffer == b"\x1b]2036\x1b\\" {
+            self.replace_preedit = true;
+            self.buffer.clear();
+            return Ok(None);
+        }
+        let event = crate::event::sys::unix::parse::parse_event(&self.buffer, more)?;
+        #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+        if self.replace_preedit && event.is_some() {
+            self.replace_preedit = false;
+            if let Some(InternalEvent::Event(Event::Paste(text))) = event {
+                return Ok(Some(InternalEvent::Event(Event::ReplacePreedit(text))));
+            }
+        }
+        Ok(event)
+    }
+
     pub(super) fn buffer_startup_input(&mut self, buffer: &[u8]) {
         self.replayed_color_prefix = false;
         self.advance(buffer, true);
@@ -133,6 +151,10 @@ impl Parser {
     }
 
     pub(super) fn clear_pending_escape(&mut self) {
+        #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+        {
+            self.replace_preedit = false;
+        }
         self.pending_escape_deadline = None;
         self.startup_colors.held_key = None;
     }
@@ -150,6 +172,15 @@ impl Parser {
     }
 
     pub(super) fn interrupt_pending_osc(&mut self, byte: u8) {
+        // Even ignored or malformed input breaks adjacency before the paste opener.
+        #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+        if self.replace_preedit
+            && super::BRACKETED_PASTE_START
+                .get(self.buffer.len())
+                .is_some_and(|expected| byte != *expected)
+        {
+            self.replace_preedit = false;
+        }
         if self.startup_colors.held_key.is_some() {
             // After a keyboard timeout only an OSC selector can continue the
             // prefix. This includes duplicate replies and other OSC commands.
@@ -255,6 +286,45 @@ mod tests {
     use crate::event::{source::EventSource, sys::unix::parse::parse_event};
 
     use super::*;
+
+    #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+    #[test]
+    fn preedit_replacement_waits_for_the_entire_paste() {
+        let mut parser = Parser::default();
+        let sequence = "\x1b]2036\x1b\\\x1b[200~Héllo!\n世界\x1b[201~";
+        for byte in sequence.as_bytes() {
+            assert_eq!(parser.next(), None);
+            parser.buffer_external_input(std::slice::from_ref(byte));
+        }
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::ReplacePreedit(
+                "Héllo!\n世界".into()
+            )))
+        );
+        parser.buffer_external_input(b"\x1b[200~next\x1b[201~");
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Paste("next".into())))
+        );
+    }
+
+    #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+    #[test]
+    fn intervening_input_cancels_preedit_replacement() {
+        let mut parser = Parser::default();
+        parser.buffer_external_input(b"\x1b]2036\x1b\\x\x1b[200~one\x1b[201~");
+        assert_eq!(parser.next(), Some(key('x', KeyModifiers::NONE)));
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Paste("one".into())))
+        );
+        parser.buffer_external_input(b"\x1b]2036\x1b\\\x1b]999;ignored\x1b\\\x1b[200~two\x1b[201~");
+        assert_eq!(
+            parser.next(),
+            Some(InternalEvent::Event(Event::Paste("two".into())))
+        );
+    }
 
     fn key(c: char, modifiers: KeyModifiers) -> InternalEvent {
         InternalEvent::Event(Event::Key(KeyEvent::new(KeyCode::Char(c), modifiers)))

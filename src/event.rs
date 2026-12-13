@@ -697,9 +697,12 @@ pub enum Event {
     #[cfg(feature = "bracketed-paste")]
     Paste(String),
     /// The complete provisional input, forwarded by terminal mode 2035.
-    /// An empty string clears the preview; committed text arrives as normal input.
+    /// An empty string clears the preview.
     #[cfg(feature = "preedit")]
     Preedit(String),
+    /// A complete bracketed paste marked by OSC 2036 to replace the preview atomically.
+    #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+    ReplacePreedit(String),
     /// A resize event with new dimensions after resize (columns, rows).
     /// **Note** that resize events can occur in batches.
     Resize(u16, u16),

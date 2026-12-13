@@ -12,8 +12,7 @@ use crate::event::source::ReadGoal;
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
 use crate::event::{
-    Event, InputDiscardStatus, internal::InternalEvent, source::EventSource,
-    sys::unix::parse::parse_event, timeout::PollTimeout,
+    Event, InputDiscardStatus, internal::InternalEvent, source::EventSource, timeout::PollTimeout,
 };
 use crate::terminal::sys::file_descriptor::{FileDesc, tty_fd};
 
@@ -273,6 +272,8 @@ impl EventSource for UnixInternalEventSource {
 //
 #[derive(Debug)]
 struct Parser {
+    #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+    replace_preedit: bool,
     buffer: Vec<u8>,
     internal_events: VecDeque<InternalEvent>,
     pending_escape_deadline: Option<Instant>,
@@ -286,6 +287,8 @@ struct Parser {
 impl Default for Parser {
     fn default() -> Self {
         Parser {
+            #[cfg(all(feature = "preedit", feature = "bracketed-paste"))]
+            replace_preedit: false,
             // This buffer is used for -> 1 <- ANSI escape sequence. Are we
             // aware of any ANSI escape sequence that is bigger? Can we make
             // it smaller?
@@ -462,7 +465,7 @@ impl Parser {
             }
             self.buffer.push(*byte);
 
-            match parse_event(&self.buffer, more) {
+            match self.parse_buffer(more) {
                 Ok(Some(ie)) => {
                     #[cfg(feature = "event-stream")]
                     if matches!(ie, InternalEvent::ColorSchemeReporting(_)) {
